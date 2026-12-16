@@ -1,27 +1,37 @@
-# Hajira — Student Attendance
+﻿# Hajira — Student Attendance
 
-A student-first attendance register built with Next.js 14, Prisma, and PostgreSQL.
+A student-first attendance register built with Next.js 14, Prisma, and PostgreSQL, ready for Vercel deployment.
 
-## What it does
+## Features
 
-- Keeps each student's subject, weekly lesson days, and lesson time on their own profile.
-- Records attendance from one searchable roster with per-student status, bulk present, filters, unsaved-change protection, and a save action.
-- Shows attendance history, monthly summaries, and a calendar on the dashboard and student profiles.
-- Supports light and dark themes, mobile layouts, and print-friendly student reports.
-- Keeps historical batch data for compatibility while removing batch-based screens from the primary experience.
+- Each student keeps an individual subject, weekly lesson schedule, and lesson time.
+- Searchable attendance roster with status filters, keyboard marking shortcuts, bulk present, and unsaved-change protection.
+- Daily calendar with per-student present/absent/unmarked counts and names.
+- Monthly attendance reports, student profiles, CSV export, print view, and light/dark themes.
+- Responsive layout for desktop and mobile.
 
 ## Upgrade an existing database
 
-Apply the updated schema and the data-preserving backfill before deploying:
+Apply the updated Prisma schema and backfill existing student schedules from their former batch settings:
 
 ```sh
 npx prisma db push
 npx prisma migrate deploy
 ```
 
-The schema adds student subject/schedule fields and makes the legacy attendance batch link optional. The migration copies each linked batch's subject and schedule into existing student profiles where the newly added fields still have their defaults. Existing attendance records are retained.
+The migration preserves attendance records and the old class tables for compatibility. The app's primary interface is student-focused.
+
+## Deploy (Vercel + Neon)
+
+1. Push this folder to a GitHub repository.
+2. Create a PostgreSQL database at Neon (or use Vercel Storage) and copy its connection string.
+3. Add `DATABASE_URL`, `ADMIN_PASSWORD`, and `AUTH_SECRET` to Vercel's project environment variables.
+4. Before deploying an existing database, run the upgrade commands above. For a new database, run `npx prisma db push` once to create the schema.
+5. Deploy the project on Vercel.
 
 ## Run locally
+
+Create `.env` from `.env.example`, set the required environment variables, then run:
 
 ```sh
 npm install
@@ -30,8 +40,8 @@ npx prisma migrate deploy
 npm run dev
 ```
 
-Set `DATABASE_URL`, `ADMIN_PASSWORD`, and `AUTH_SECRET` in `.env` first. Open http://localhost:3000.
+Open http://localhost:3000.
 
 ## Attendance rules
 
-Each student's lesson time controls their 24-hour attendance editing window; older profiles keep their former batch time after the backfill. Attendance changes are validated on the server. New student profiles default to Saturday, Monday, and Wednesday; edit the days and time on the student's profile as needed.
+Each student's lesson time controls their 24-hour attendance editing window; older profiles keep their former batch time after migration backfill. The server validates attendance updates.
