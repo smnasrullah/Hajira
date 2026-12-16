@@ -1,0 +1,57 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Status {
+  PRESENT
+  ABSENT
+  PENDING
+}
+
+model Batch {
+  id         String       @id @default(cuid())
+  name       String
+  subject    String?
+  time       String       @default("16:00") // class start time, HH:mm (Dhaka time)
+  days       String       @default("0,1,2,3,4,5,6") // class weekdays, 0=Sun..6=Sat
+  createdAt  DateTime     @default(now())
+  students   Student[]
+  attendance Attendance[]
+}
+
+model Student {
+  id            String       @id @default(cuid())
+  name          String
+  phone         String?
+  guardian      String?
+  guardianPhone String?
+  school        String? // school / grade
+  subject       String? // student-specific subject
+  time          String   @default("16:00")
+  days          String   @default("0,1,2,3,4,5,6")
+  notes         String?
+  joined        String? // YYYY-MM-DD, attendance is counted from this date
+  batchId       String? // legacy import link; new attendance is student based
+  batch         Batch?       @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  createdAt     DateTime     @default(now())
+  attendance    Attendance[]
+}
+
+model Attendance {
+  id        String   @id @default(cuid())
+  studentId String
+  batchId   String?
+  date      String // YYYY-MM-DD (Dhaka)
+  status    Status   @default(PENDING)
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  batch     Batch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  updatedAt DateTime @updatedAt
+
+  @@unique([studentId, date])
+  @@index([batchId, date])
+}
