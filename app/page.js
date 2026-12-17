@@ -1,4 +1,4 @@
-﻿import Link from "next/link";
+import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
 import { todayStr, isDate, fmtDate, longDate, greeting, sessionDates, summarize, studentFrom, shiftMonth, monthLabel, monthDays, isClassDay, initials } from "@/lib/time";
