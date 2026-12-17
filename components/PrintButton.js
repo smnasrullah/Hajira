@@ -1,4 +1,6 @@
 "use client";
-export default function PrintButton() {
-  return <button type="button" className="btn ghost sm noprint" onClick={() => window.print()}>Print report</button>;
+import { Print } from "./Icons";
+
+export default function PrintButton({ label = "Print" }) {
+  return <button type="button" className="btn btn-sm noprint" onClick={() => window.print()}><Print size={18} />{label}</button>;
 }

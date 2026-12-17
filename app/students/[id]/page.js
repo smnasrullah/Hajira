@@ -2,29 +2,37 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
-import { todayStr, sessionDates, shiftMonth, summarize, studentFrom, monthLabel, fmtDate, dayName, windowState, initials } from "@/lib/time";
+import { todayStr, sessionDates, shiftMonth, summarize, studentFrom, monthLabel, fmtDate, dayName, dayNum, windowState, initials, fmtTime, DAYS, parseDays } from "@/lib/time";
+import { daysOf, timeOf, subjectOf } from "@/lib/roster";
 import { updateStudent, deleteStudent } from "../../actions";
 import DayStatus from "@/components/DayStatus";
 import Calendar from "@/components/Calendar";
 import StudentFields from "@/components/StudentFields";
 import ConfirmButton from "@/components/ConfirmButton";
+import SubmitButton from "@/components/SubmitButton";
 import PrintButton from "@/components/PrintButton";
+import { Left, Right, Phone, Lock, Chevron, Alert } from "@/components/Icons";
 
 export const dynamic = "force-dynamic";
 
-const LABEL = { PRESENT: "Studied", ABSENT: "Didn’t study", PENDING: "Not yet", FUTURE: "Upcoming", NA: "Before joining" };
-const CLS = { PRESENT: "g", ABSENT: "r", PENDING: "y", FUTURE: "f", NA: "n" };
-const TXT = { PRESENT: "P", ABSENT: "A", PENDING: "–", FUTURE: "" };
+const LABEL = { PRESENT: "Present", ABSENT: "Absent", PENDING: "Not marked", FUTURE: "Upcoming" };
+const CHIP = { PRESENT: "ok", ABSENT: "bad", PENDING: "warn", FUTURE: "" };
+const CAL = { PRESENT: ["g", "P"], ABSENT: ["r", "A"], PENDING: ["y", "–"], FUTURE: ["f", ""] };
+
+export async function generateMetadata({ params }) {
+  const st = await db.student.findUnique({ where: { id: params.id }, select: { name: true } }).catch(() => null);
+  return { title: st?.name || "Student" };
+}
 
 export default async function StudentPage({ params, searchParams }) {
   requireAuth();
   const st = await db.student.findUnique({ where: { id: params.id }, include: { batch: true, attendance: true } });
   if (!st) notFound();
-  const batches = await db.batch.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, name: true } });
 
   const today = todayStr();
   const from = studentFrom(st);
-  const days = st.batch?.days || "";
+  const days = daysOf(st);
+  const time = timeOf(st);
   const rec = Object.fromEntries(st.attendance.map((r) => [r.date, r.status]));
   const recDates = Object.keys(rec);
   const month = /^\d{4}-\d{2}$/.test(searchParams?.month || "") ? searchParams.month : today.slice(0, 7);
@@ -37,100 +45,111 @@ export default async function StudentPage({ params, searchParams }) {
   const allPct = all.n ? Math.round((all.p / all.n) * 100) : null;
 
   const calData = {};
-  for (const c of cur.cells) if (c.s !== "NA") calData[c.d] = { tone: CLS[c.s], text: TXT[c.s], title: LABEL[c.s] };
-
-  const info = [["Class", st.batch?.name || "Not assigned"], ["Phone", st.phone], ["Guardian", st.guardian && `${st.guardian}${st.guardianPhone ? ` · ${st.guardianPhone}` : ""}`], ["School / grade", st.school]].filter(([, v]) => v);
+  for (const c of cur.cells) if (c.s !== "NA") calData[c.d] = { tone: CAL[c.s][0], text: CAL[c.s][1], title: LABEL[c.s] };
+  const shown = cur.cells.filter((c) => c.s !== "NA");
+  // newest lesson first; upcoming ones go last so today’s marks stay at the top
+  const lessons = [...shown.filter((c) => c.s !== "FUTURE").reverse(), ...shown.filter((c) => c.s === "FUTURE")];
+  const dayLabels = DAYS.filter((d) => parseDays(days).has(d.v)).map((d) => d.l);
+  const tel = (n) => `tel:${String(n).replace(/[^\d+]/g, "")}`;
+  const rateTone = (p) => (p === null ? "" : p >= 75 ? "ok" : "bad");
 
   return (
     <>
-      <header className="ph"><p className="crumb"><Link href="/students">All students</Link> › {st.name}</p></header>
+      <nav className="crumbs" aria-label="Breadcrumb"><Link href="/students"><Left size={16} />All students</Link></nav>
 
-      <section className="card prof">
-        <div className="row between wrapx">
-          <div className="row gap">
-            <span className="avatar lg">{initials(st.name)}</span>
-            <div><h1>{st.name}</h1><p className="muted">Joined {fmtDate(from)}</p></div>
+      <section className="panel">
+        <div className="profile-top">
+          <span className="avatar lg" aria-hidden="true">{initials(st.name)}</span>
+          <div className="grow">
+            <h1>{st.name}</h1>
+            <p className="muted">{subjectOf(st) || "No subject yet"}. {dayLabels.length ? `${dayLabels.join(", ")} at ${fmtTime(time)}` : "No weekly days"}.</p>
           </div>
-          <div className="row gap"><PrintButton /><div className="tile rate"><b>{allPct === null ? "–" : `${allPct}%`}</b><span>Overall rate</span></div></div>
+          <div className="cluster noprint">
+            {st.phone && <a className="btn btn-sm" href={tel(st.phone)}><Phone size={18} />Call student</a>}
+            {st.guardianPhone && <a className="btn btn-sm" href={tel(st.guardianPhone)}><Phone size={18} />Call guardian</a>}
+            <PrintButton label="Print report" />
+          </div>
         </div>
-        <dl className="info">{info.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+        <dl className="facts">
+          <div><dt>Overall attendance</dt><dd className={rateTone(allPct)}>{allPct === null ? "No lessons yet" : `${allPct}% (${all.p} of ${all.n} lessons)`}</dd></div>
+          <div><dt>First lesson</dt><dd>{fmtDate(from)}</dd></div>
+          {st.school && <div><dt>School or class</dt><dd>{st.school}</dd></div>}
+          {st.phone && <div><dt>Student phone</dt><dd><a href={tel(st.phone)}>{st.phone}</a></dd></div>}
+          {st.guardian && <div><dt>Guardian</dt><dd>{st.guardian}{st.guardianPhone && <> <a href={tel(st.guardianPhone)}>{st.guardianPhone}</a></>}</dd></div>}
+        </dl>
         {st.notes && <p className="note">{st.notes}</p>}
-        {!st.batch && <p className="warn">This student isn’t in a class yet. Choose a class under “Edit profile” to start taking attendance.</p>}
+        {!subjectOf(st) && <p className="banner warn" style={{ marginTop: 16 }}><Alert /><span>Add a subject in <b>Edit profile</b> below so this student’s lessons are easy to tell apart.</span></p>}
       </section>
 
-      <section className="tiles">
-        <div className="tile g"><b>{cur.present}</b><span>Studied</span></div>
-        <div className="tile r"><b>{cur.absent}</b><span>Didn’t study</span></div>
-        <div className="tile y"><b>{cur.pending}</b><span>Not yet</span></div>
-        <div className="tile"><b>{cur.pct === null ? "–" : `${cur.pct}%`}</b><span>{monthLabel(month)}</span></div>
+      <section className="stats" style={{ marginTop: 22 }} aria-label={`${monthLabel(month)} summary`}>
+        <div className="stat ok"><b>{cur.present}</b><span>Present</span></div>
+        <div className="stat bad"><b>{cur.absent}</b><span>Absent</span></div>
+        <div className="stat warn"><b>{cur.pending}</b><span>Not marked</span></div>
+        <div className={`stat ${rateTone(cur.pct)}`}><b>{cur.pct === null ? "–" : `${cur.pct}%`}</b><span>{monthLabel(month)}</span></div>
       </section>
 
-      <div className="two">
-        <section className="card">
-          <div className="row between">
+      <div className="two-col">
+        <section className="panel">
+          <div className="panel-head">
             <h2>{monthLabel(month)}</h2>
-            <div className="row gap noprint">
-              <Link className="btn ghost sm" href={`?month=${shiftMonth(month, -1)}`} aria-label="Previous month">‹</Link>
-              <Link className="btn ghost sm" href={`?month=${shiftMonth(month, 1)}`} aria-label="Next month">›</Link>
+            <div className="cluster noprint" style={{ gap: 4 }}>
+              <Link className="btn btn-sm btn-icon btn-quiet" href={`?month=${shiftMonth(month, -1)}`} aria-label="Previous month" scroll={false}><Left size={18} /></Link>
+              <Link className="btn btn-sm btn-icon btn-quiet" href={`?month=${shiftMonth(month, 1)}`} aria-label="Next month" scroll={false}><Right size={18} /></Link>
             </div>
           </div>
           <Calendar month={month} data={calData} today={today} />
-          <div className="legend"><i className="chip g sm">P studied</i><i className="chip r sm">A didn’t</i><i className="chip y sm">– not yet</i></div>
+          <div className="legend"><span className="chip ok">P present</span><span className="chip bad">A absent</span><span className="chip warn">– not marked</span></div>
         </section>
 
-        <section className="card">
-          <h2>Attendance register</h2>
-          <div className="scroll">
-            <table className="tbl">
-              <thead><tr><th>Date</th><th>Status</th><th className="noprint">Mark</th></tr></thead>
-              <tbody>
-                {cur.cells.filter((c) => c.s !== "NA").map(({ d, s }) => {
-                  const editable = !!st.batch && s !== "FUTURE" && windowState(d, st.batch.time) === "open";
-                  return (
-                    <tr key={d}>
-                      <td>{fmtDate(d)}</td>
-                      <td><span className={`chip ${CLS[s]}`}>{LABEL[s]}</span></td>
-                      <td className="noprint">{editable ? <DayStatus batchId={st.batchId} studentId={st.id} date={d} status={s} />
-                        : <span className="muted small">{s === "FUTURE" ? "Opens on the day" : "Locked"}</span>}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {!cur.cells.length && <p className="muted pad c">No classes in this month.</p>}
-          </div>
+        <section className="panel">
+          <div className="panel-head"><h2>Lessons in {monthLabel(month)}</h2><span className="hint noprint">Fix a mark within 24 hours of the lesson</span></div>
+          {lessons.length ? (
+            <div className="table-wrap"><ul className="lines">
+              {lessons.map(({ d, s }) => {
+                const open = s !== "FUTURE" && windowState(d, time) === "open";
+                return (
+                  <li key={d} className="line" data-status={s === "PRESENT" || s === "ABSENT" ? s : undefined}>
+                    <span className="datebox"><b>{dayNum(d)}</b><small>{dayName(d)}</small></span>
+                    <div className="who"><span className={`chip ${CHIP[s]}`}>{LABEL[s]}</span></div>
+                    <span className="noprint line-end">{open ? <DayStatus studentId={st.id} date={d} status={s} /> : <span className="locked"><Lock size={15} />{s === "FUTURE" ? "Opens on the day" : "Locked"}</span>}</span>
+                  </li>
+                );
+              })}
+            </ul></div>
+          ) : <p className="muted">No lessons in this month.</p>}
         </section>
       </div>
 
-      <section className="card">
-        <h2>Monthly count</h2>
-        <div className="scroll">
-          <table className="tbl">
-            <thead><tr><th>Month</th><th>Classes held</th><th className="g">Studied</th><th className="r">Didn’t</th><th className="y">Not yet</th><th>Rate</th></tr></thead>
+      <section className="panel" style={{ marginTop: 22 }}>
+        <div className="panel-head"><h2>Month by month</h2></div>
+        <div className="table-wrap">
+          <table className="table">
+            <thead><tr><th>Month</th><th className="r">Lessons</th><th className="r">Present</th><th className="r">Absent</th><th className="r">Not marked</th><th className="r">Attendance</th></tr></thead>
             <tbody>
               {hist.map((h) => (
                 <tr key={h.m}>
-                  <td><Link className="slink" href={`?month=${h.m}`}>{monthLabel(h.m)}</Link></td>
-                  <td>{h.total}</td><td className="g">{h.present}</td><td className="r">{h.absent}</td><td className="y">{h.pending}</td>
-                  <td><b>{h.pct === null ? "–" : `${h.pct}%`}</b></td>
+                  <td><Link className="link" href={`?month=${h.m}`}>{monthLabel(h.m)}</Link></td>
+                  <td className="r num">{h.total}</td><td className="r num ok">{h.present}</td><td className="r num bad">{h.absent}</td><td className="r num warn">{h.pending}</td>
+                  <td className="r num"><b>{h.pct === null ? "–" : `${h.pct}%`}</b></td>
                 </tr>
               ))}
-              <tr className="sum"><td>All time</td><td>{all.n}</td><td className="g">{all.p}</td><td className="r">{all.a}</td><td className="y">{all.y}</td><td><b>{allPct === null ? "–" : `${allPct}%`}</b></td></tr>
+              <tr className="sum"><td>All time</td><td className="r num">{all.n}</td><td className="r num">{all.p}</td><td className="r num">{all.a}</td><td className="r num">{all.y}</td><td className="r num">{allPct === null ? "–" : `${allPct}%`}</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <details className="card add noprint">
-        <summary>Edit profile</summary>
-        <form action={updateStudent} className="stack">
+      <details className="panel details-panel noprint" style={{ marginTop: 22 }}>
+        <summary>Edit profile<Chevron className="caret" /></summary>
+        <form action={updateStudent} className="stack" style={{ marginTop: 0 }}>
           <input type="hidden" name="id" value={st.id} />
-          <StudentFields student={{ ...st, joined: from }} batches={batches} />
-          <button className="btn primary fit">Save profile</button>
+          <StudentFields student={{ ...st, joined: from, subject: st.subject || st.batch?.subject }} />
+          <div className="form-actions"><SubmitButton>Save changes</SubmitButton></div>
         </form>
-        <form action={deleteStudent} className="dz">
+        <form action={deleteStudent} className="danger-zone">
           <input type="hidden" name="id" value={st.id} /><input type="hidden" name="back" value="/students" />
-          <ConfirmButton message={`Delete ${st.name} and all their attendance records? This can’t be undone.`} className="btn ghost danger">Delete this student</ConfirmButton>
+          <p className="small muted" style={{ marginBottom: 12 }}>Deleting removes this student and all of their attendance. This can’t be undone.</p>
+          <ConfirmButton message={`Delete ${st.name} and all their attendance records? This can’t be undone.`} className="btn btn-danger" pending="Deleting…">Delete this student</ConfirmButton>
         </form>
       </details>
     </>

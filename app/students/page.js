@@ -1,74 +1,54 @@
-import Link from "next/link";
 import { db } from "@/lib/db";
 import { requireAuth } from "@/lib/auth";
-import { todayStr, sessionDates, summarize, studentFrom, shiftMonth, monthLabel, initials } from "@/lib/time";
+import { todayStr, sessionDates, summarize, studentFrom, monthLabel, DAYS, parseDays, fmtTime } from "@/lib/time";
+import { daysOf, timeOf, subjectOf } from "@/lib/roster";
 import { createStudent } from "../actions";
 import StudentFields from "@/components/StudentFields";
+import StudentList from "@/components/StudentList";
+import SubmitButton from "@/components/SubmitButton";
+import { Plus, Chevron, Users } from "@/components/Icons";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Students" };
 
-export default async function StudentsPage({ searchParams }) {
+export default async function StudentsPage() {
   requireAuth();
   const today = todayStr();
-  const month = /^\d{4}-\d{2}$/.test(searchParams?.month || "") ? searchParams.month : today.slice(0, 7);
-  const cls = searchParams?.class || "all";
-  const batches = await db.batch.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, name: true } });
-  const where = cls === "none" ? { batchId: null } : cls !== "all" ? { batchId: cls } : {};
-  const students = await db.student.findMany({
-    where, orderBy: { name: "asc" },
-    include: { batch: true, attendance: { where: { date: { startsWith: month } } } },
-  });
+  const month = today.slice(0, 7);
+  const students = await db.student.findMany({ orderBy: { name: "asc" }, include: { batch: true, attendance: { where: { date: { startsWith: month } } } } });
   const rows = students.map((s) => {
-    const days = s.batch?.days || "";
+    const days = daysOf(s);
     const rec = Object.fromEntries(s.attendance.map((r) => [r.date, r.status]));
-    return { s, ...summarize(sessionDates(month, days, Object.keys(rec)), rec, studentFrom(s), today, days) };
+    const sum = summarize(sessionDates(month, days, Object.keys(rec)), rec, studentFrom(s), today, days);
+    return { id: s.id, name: s.name, subject: subjectOf(s), phone: s.phone || "", dayLabels: DAYS.filter((d) => parseDays(days).has(d.v)).map((d) => d.l), timeLabel: fmtTime(timeOf(s)), present: sum.present, absent: sum.absent, pending: sum.pending, total: sum.total, pct: sum.pct };
   });
-  const link = (c) => `?class=${c}&month=${month}`;
+  const t = rows.reduce((a, r) => ({ p: a.p + r.present, all: a.all + r.total }), { p: 0, all: 0 });
+  const rate = t.all ? Math.round((t.p / t.all) * 100) : null;
+  const low = rows.filter((r) => r.pct !== null && r.pct < 75).length;
 
   return (
     <>
-      <header className="ph row between wrapx">
-        <div><p className="muted">Profiles and monthly counts</p><h1>All students</h1></div>
-        <div className="row gap">
-          <Link className="btn sm" href={`?class=${cls}&month=${shiftMonth(month, -1)}`}>‹</Link>
-          <b>{monthLabel(month)}</b>
-          <Link className="btn sm" href={`?class=${cls}&month=${shiftMonth(month, 1)}`}>›</Link>
-        </div>
-      </header>
+      <header className="page-head"><div><h1>Students</h1><p className="sub">Everyone you teach, with their attendance for {monthLabel(month)}.</p></div></header>
 
-      <details className="card add" open={!students.length && cls === "all"}>
-        <summary>＋ Create a student profile</summary>
-        <form action={createStudent} className="stack">
-          <StudentFields batches={batches} />
-          <button className="btn primary fit">Create profile</button>
+      {rows.length > 0 && (
+        <section className="stats" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }} aria-label="Summary">
+          <div className="stat"><b>{rows.length}</b><span>Students</span></div>
+          <div className={`stat ${rate === null ? "" : rate >= 75 ? "ok" : "bad"}`}><b>{rate === null ? "–" : `${rate}%`}</b><span>Attendance this month</span></div>
+          <div className={`stat ${low ? "bad" : "ok"}`}><b>{low}</b><span>Below 75%</span></div>
+        </section>
+      )}
+
+      <details className="panel details-panel" open={!rows.length} style={{ marginBottom: 22 }}>
+        <summary><span className="plus-mark"><Plus size={20} /></span>Add a student<Chevron className="caret" /></summary>
+        <form action={createStudent} className="stack" style={{ marginTop: 0 }}>
+          <StudentFields />
+          <div className="form-actions"><SubmitButton pending="Adding…">Add student</SubmitButton></div>
         </form>
       </details>
 
-      <div className="filters mb">
-        <Link href={link("all")} className={`fbtn ${cls === "all" ? "on" : ""}`}>All</Link>
-        {batches.map((b) => <Link key={b.id} href={link(b.id)} className={`fbtn ${cls === b.id ? "on" : ""}`}>{b.name}</Link>)}
-        <Link href={link("none")} className={`fbtn ${cls === "none" ? "on" : ""}`}>No class yet</Link>
-      </div>
-
-      <section className="card">
-        <div className="scroll">
-          <table className="tbl">
-            <thead><tr><th>Student</th><th>Class</th><th>Phone</th><th>Guardian</th><th className="g">Studied</th><th className="r">Didn’t</th><th className="y">Not yet</th><th>Rate</th></tr></thead>
-            <tbody>
-              {rows.map(({ s, present, absent, pending, pct }) => (
-                <tr key={s.id}>
-                  <td><Link href={`/students/${s.id}`} className="who"><span className="avatar">{initials(s.name)}</span><b>{s.name}</b></Link></td>
-                  <td>{s.batch ? s.batch.name : <span className="chip y sm">Not assigned</span>}</td>
-                  <td>{s.phone || "–"}</td><td>{s.guardian || "–"}</td>
-                  <td className="g">{present}</td><td className="r">{absent}</td><td className="y">{pending}</td>
-                  <td><b>{pct === null ? "–" : `${pct}%`}</b></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!rows.length && <p className="muted pad c">No students here yet. Create a profile above.</p>}
-        </div>
-      </section>
+      {rows.length ? <StudentList rows={rows} /> : (
+        <div className="panel empty"><span className="art"><Users size={30} /></span><h2>No students yet</h2><p>Fill in the form above to add your first student. You can add more any time.</p></div>
+      )}
     </>
   );
 }

@@ -31,9 +31,12 @@ model Student {
   guardian      String?
   guardianPhone String?
   school        String? // school / grade
+  subject       String? // student-specific subject
+  time          String   @default("16:00")
+  days          String   @default("0,1,2,3,4,5,6")
   notes         String?
   joined        String? // YYYY-MM-DD, attendance is counted from this date
-  batchId       String? // a student profile can exist before being assigned to a class
+  batchId       String? // legacy import link; new attendance is student based
   batch         Batch?       @relation(fields: [batchId], references: [id], onDelete: SetNull)
   createdAt     DateTime     @default(now())
   attendance    Attendance[]
@@ -42,11 +45,11 @@ model Student {
 model Attendance {
   id        String   @id @default(cuid())
   studentId String
-  batchId   String
+  batchId   String?
   date      String // YYYY-MM-DD (Dhaka)
   status    Status   @default(PENDING)
   student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  batch     Batch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  batch     Batch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
   updatedAt DateTime @updatedAt
 
   @@unique([studentId, date])

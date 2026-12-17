@@ -13,6 +13,9 @@ function cleanDays(formData) {
   const d = formData.getAll("days").map(Number).filter((n) => n >= 0 && n <= 6);
   return (d.length ? d : [0, 1, 2, 3, 4, 5, 6]).join(",");
 }
+function cleanStudentDays(formData) {
+  return formData.getAll("days").map(Number).filter((n) => n >= 0 && n <= 6).join(",");
+}
 const cleanTime = (v) => (/^\d{2}:\d{2}$/.test(v) ? v : "16:00");
 
 export async function login(formData) {
@@ -65,6 +68,9 @@ const studentData = (f) => ({
   guardian: T(f.get("guardian")),
   guardianPhone: T(f.get("guardianPhone")),
   school: T(f.get("school")),
+  subject: T(f.get("subject")),
+  time: cleanTime(String(f.get("time") || "16:00")),
+  days: cleanStudentDays(f),
   notes: T(f.get("notes")),
   batchId: T(f.get("batchId")),
   joined: isDate(f.get("joined")) ? f.get("joined") : todayStr(),
@@ -135,6 +141,49 @@ export async function saveAttendance(batchId, date, records) {
       })
     )
   );
+  refresh();
+  return { ok: true };
+}
+
+// Student-first attendance. Each student owns a schedule and may study a different subject.
+export async function saveStudentAttendance(date, records) {
+  requireAuth();
+  if (!isDate(date)) return { error: "Invalid date." };
+  const ids = Object.keys(records || {});
+  if (!ids.length) return { ok: true };
+  const students = await db.student.findMany({ where: { id: { in: ids } }, include: { batch: true } });
+  const byId = new Map(students.map((s) => [s.id, s]));
+  const ok = new Set(["PRESENT", "ABSENT", "PENDING"]);
+  const rows = Object.entries(records).filter(([id, status]) => {
+    const s = byId.get(id);
+    if (!s || !ok.has(status)) return false;
+    const state = windowState(date, s.time || s.batch?.time || "16:00");
+    return state === "open";
+  });
+  const invalidWindow = rows.length !== Object.entries(records).length;
+  if (invalidWindow) return { error: "Some attendance could not be saved because the student’s marking window is closed." };
+  await db.$transaction(rows.map(([studentId, status]) => db.attendance.upsert({
+    where: { studentId_date: { studentId, date } },
+    update: { status, batchId: null },
+    create: { studentId, date, status, batchId: null },
+  })));
+  // No revalidatePath here on purpose: the attendance board keeps its own state while autosaving,
+  // and re-rendering the page after every save would reset it. Other pages re-fetch on navigation
+  // (see staleTimes in next.config.js), so they always show the new marks.
+  return { ok: true };
+}
+
+export async function saveStudentDay(studentId, date, status) {
+  requireAuth();
+  if (!isDate(date) || !["PRESENT", "ABSENT", "PENDING"].includes(status)) return { error: "Invalid attendance update." };
+  const student = await db.student.findUnique({ where: { id: studentId }, include: { batch: true } });
+  if (!student) return { error: "Student not found." };
+  if (windowState(date, student.time || student.batch?.time || "16:00") !== "open") return { error: "The attendance window is closed." };
+  await db.attendance.upsert({
+    where: { studentId_date: { studentId, date } },
+    update: { status, batchId: null },
+    create: { studentId, date, status, batchId: null },
+  });
   refresh();
   return { ok: true };
 }

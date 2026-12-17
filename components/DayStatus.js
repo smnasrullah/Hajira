@@ -1,23 +1,25 @@
 "use client";
-import { useState, useTransition } from "react";
-import { saveAttendance } from "@/app/actions";
+import { useState } from "react";
+import { saveStudentDay } from "@/app/actions";
 import StatusButtons from "./StatusButtons";
 
-export default function DayStatus({ batchId, studentId, date, status }) {
+export default function DayStatus({ studentId, date, status }) {
   const [val, setVal] = useState(status);
   const [err, setErr] = useState(null);
-  const [busy, start] = useTransition();
-  const pick = (v) => {
-    const prev = val; setVal(v); setErr(null);
-    start(async () => {
-      const r = await saveAttendance(batchId, date, { [studentId]: v });
+  const [busy, setBusy] = useState(false);
+  const pick = async (next) => {
+    const prev = val;
+    setVal(next); setErr(null); setBusy(true);
+    try {
+      const r = await saveStudentDay(studentId, date, next);
       if (r?.error) { setVal(prev); setErr(r.error); }
-    });
+    } catch { setVal(prev); setErr("Couldn’t save. Check your connection and try again."); }
+    setBusy(false);
   };
   return (
     <div>
-      <StatusButtons value={val} onPick={pick} disabled={busy} name={`Status for ${date}`} />
-      {err && <p className="err small">{err}</p>}
+      <StatusButtons value={val} onPick={pick} disabled={busy} name={`Attendance for ${date}`} />
+      {err && <p className="small bad" role="alert" style={{ marginTop: 6 }}>{err}</p>}
     </div>
   );
 }
