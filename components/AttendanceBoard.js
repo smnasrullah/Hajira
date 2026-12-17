@@ -242,5 +242,14 @@ function RollCall({ queue, values, setStatus, step, setStep, leave }) {
       </div>
       <p className="kbd">Keyboard: <kbd>P</kbd> present, <kbd>A</kbd> absent, <kbd>←</kbd> <kbd>→</kbd> move</p>
     </div>
-  );
+    <ul className="srows">{shown.map((student) => {
+      const status = values[student.id];
+      return <li key={student.id} className={`srow ${STATUS[status][0]}`}><span className="avatar">{initials(student.name)}</span><span className="sn">{student.name}<small className="subject-line">{student.subject || "Subject not set"}{student.scheduled ? " · Scheduled" : ""}</small></span>
+        {editable && student.editable !== false ? <StatusButtons value={status} onPick={(next) => setValues((current) => ({ ...current, [student.id]: next }))} name={`Attendance for ${student.name}`} /> : <span className={`chip ${STATUS[status][0]}`}>{STATUS[status][1]}</span>}
+      </li>;
+    })}</ul>
+    {!shown.length && <p className="muted pad">No students match your search or filter.</p>}
+    {editable && students.some((student) => student.editable !== false) && <div className="savebar"><span className={dirty ? "unsaved" : "muted"}>{dirty ? `${dirty} unsaved change${dirty > 1 ? "s" : ""}` : "All changes saved"}</span><div className="row gap"><button type="button" className="btn ghost" onClick={() => setValues((current) => ({ ...current, ...Object.fromEntries(students.filter((student) => student.editable !== false).map((student) => [student.id, "PRESENT"])) }))}>Mark all present</button><button type="button" className="btn primary" disabled={!dirty || busy} onClick={save}>{busy ? "Saving…" : "Save attendance"}</button></div></div>}
+    {toast && <div className={`toast ${toast.error ? "e" : ""}`} role="status">{toast.text}</div>}
+  </div>;
 }
